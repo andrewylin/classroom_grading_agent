@@ -3,3 +3,4 @@ google-auth-httplib2>=0.4.2
 google-auth-oauthlib>=1.4.1
 requests>=2.34.2
 python-dotenv>=1.2.3
+arize-phoenix-otel>=0.17.3

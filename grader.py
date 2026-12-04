@@ -4,9 +4,20 @@ import logging
 import re
 
 import requests
+from phoenix.otel import register
 
 import config
 from models import CriterionScore, GradeResult, Rubric, RubricCriterion, RubricLevel
+
+# OpenTelemetry tracing to the local Phoenix server. Register only here: every
+# entry point imports this module, and the global provider can be set only once.
+# batch=True exports in the background so grading never waits on Phoenix.
+tracer_provider = register(
+    project_name="classroom-grading-agent",
+    endpoint="http://127.0.0.1:6006/v1/traces",
+    batch=True,
+)
+tracer = tracer_provider.get_tracer("grader")
 
 log = logging.getLogger("grading_prompt")
 
@@ -271,10 +282,16 @@ def grade_essay(
         "think": config.MODEL_THINKING,
         "options": {"temperature": 0.2, "num_ctx": config.MODEL_CTX_SIZE},
     }
-    resp = requests.post(f"{config.OLLAMA_HOST}/api/chat", json=payload, timeout=config.MODEL_TIMEOUT_SECONDS)
-    resp.raise_for_status()
-    content = resp.json()["message"]["content"]
-    parsed = json.loads(content)
+
+    #OTEL tracing for the grading request
+    with tracer.start_as_current_span("ollama_grade", openinference_span_kind="llm") as span:
+        span.set_attribute("llm.model_name", config.MODEL_NAME)
+        span.set_attribute("input.value", prompt)
+        resp = requests.post(f"{config.OLLAMA_HOST}/api/chat", json=payload, timeout=config.MODEL_TIMEOUT_SECONDS)
+        resp.raise_for_status()
+        content = resp.json()["message"]["content"]
+        parsed = json.loads(content)
+        span.set_attribute("output.value", content)
 
     criterion_scores = []
     total_score = 0.0
