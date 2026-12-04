@@ -15,7 +15,7 @@ import report_writer
 from classroom_client import ClassroomClient
 from drive_client import DriveClient
 from grader import _build_prompt, _build_schema, make_fallback_rubric, validate_rubric
-from models import CriterionScore, Rubric, RubricCriterion, RubricLevel, Submission
+from models import CriterionScore, GradeResult, Rubric, RubricCriterion, RubricLevel, Submission
 from pipeline import sort_submissions_by_student_first_name
 
 
@@ -396,6 +396,45 @@ class GradingModelTests(unittest.TestCase):
                 calibration_store.save_file = original_save_file
                 calibration_store.calibrated_submission_ids = original_calibrated
                 report_writer.already_graded_submission_ids = original_already_graded
+
+    def test_run_once_regrades_unchanged_submission_only_when_confirmed(self):
+        classroom = mock.Mock()
+        classroom.get_rubric.return_value = make_fallback_rubric(100)
+        classroom.get_coursework_max_points.return_value = 100
+        classroom.get_student_name.return_value = "Alice Brown"
+        classroom.list_turned_in_submissions.return_value = [
+            Submission("s-1", "course-1", "cw-1", "u-1", "file-1", "TURNED_IN")
+        ]
+        drive = mock.Mock()
+        drive.get_revision_id.return_value = "rev-1"
+        drive.export_text.return_value = "essay"
+        grade = mock.Mock(side_effect=lambda *args, **kwargs: GradeResult("", [], 90, 100, "ok"))
+        coursework = {"id": "cw-1", "title": "Essay 1", "description": ""}
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_path = os.path.join(tmpdir, "out.csv")
+            with mock.patch.multiple(
+                pipeline.config,
+                DB_PATH=os.path.join(tmpdir, "state.sqlite3"),
+                OUTPUT_PATH=output_path,
+                CALIBRATION_DIR=tmpdir,
+            ), mock.patch.object(pipeline, "grade_essay", grade), mock.patch.object(
+                sys, "stdin", mock.Mock(isatty=lambda: True)
+            ):
+                def run():
+                    return pipeline.run_once(
+                        classroom, drive, "course-1", coursework, regrade_already_graded=False
+                    )
+
+                self.assertEqual(1, run())
+                with mock.patch("builtins.input", return_value="n"):
+                    self.assertEqual(0, run())
+                with mock.patch("builtins.input", return_value="y"):
+                    self.assertEqual(1, run())
+
+                self.assertEqual(2, grade.call_count)
+                with open(output_path, newline="", encoding="utf-8") as f:
+                    self.assertEqual(2, len(list(csv.DictReader(f))))
 
     def test_select_submission_for_calibration_reuses_shared_name_cache_across_calls(self):
         calls = {}
