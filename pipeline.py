@@ -150,7 +150,7 @@ def run_once(
 
         try:
             revision_id = drive.get_revision_id(sub.drive_file_id)
-            if state_db.already_processed(sub.submission_id, revision_id):
+            if not regrade_already_graded and state_db.already_processed(sub.submission_id, revision_id):
                 skipped_count += 1
                 continue
 
